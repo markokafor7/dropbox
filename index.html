@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!--
+    CORRECTED IMPLEMENTATION NOTES
+    ------------------------------------------------------------------
+    - This is still technically a normal webpage, but it is DESIGNED to
+      look like ONLY a full-screen blurred photo with a centered
+      transparent username/password box. There is no header, nav, footer,
+      hero section, marketing content or visible "Login" button anywhere.
+    - The login card is ordinary, always-visible page content. It is never
+      hidden, so it appears instantly on page load, remains usable with
+      JavaScript disabled, and cannot be dismissed.
+    - By design there is NO Cancel/Close/X button, NO click-outside-to-close,
+      and NO Escape-to-close. Users leave via the browser Back button, by
+      closing the tab, or by navigating away.
+    - The transparent card reveals the blurred photo ON THIS PAGE behind it
+      (a fixed ::before layer with background-image + filter: blur()). It
+      does not — and cannot — reveal the original email inbox. The email
+      client is never involved after the link is opened.
+    - No window.open and no popup-blocker-dependent behavior anywhere.
+    ------------------------------------------------------------------
+    Mobile / in-app browser compatibility:
+    - width=device-width + initial-scale=1 gives correct scaling inside
+      Gmail, Outlook, Apple Mail, Samsung Mail and other in-app browsers.
+    - viewport-fit=cover lets the layout respect notched devices via
+      env(safe-area-inset-*).
+    - interactive-widget=resizes-content makes Android Chrome shrink the
+      layout viewport while the keyboard is open so the card stays visible
+      above the keyboard. Browsers that do not understand the token ignore it.
+  -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Sign in</title>
+  <!-- A sign-in page should never be indexed by search engines. -->
+  <meta name="robots" content="noindex">
+  <style>
+    :root {
+      /* ------------------------------------------------------------------
+         BACKGROUND PHOTO
+         Campaign photo file. It must sit next to this HTML file (same
+         directory) or be deployed to the same relative path, e.g.:
+           --bg-photo: url("images/A.png");
+         The photo is drawn by the fixed .bg-layer::before below and is
+         blurred with filter: blur() + brightness adjustment.
+         ------------------------------------------------------------------ */
+      --bg-photo: url("A.jpeg");
+    }
+
+    * { box-sizing: border-box; }
+
+    html { -webkit-text-size-adjust: 100%; }
+    html, body { height: 100%; }
+
+    body {
+      margin: 0;
+      /* The page IS the login screen: lock scrolling so it always looks like
+         a single full-screen photo with a box on top. The card itself can
+         still scroll internally when the mobile keyboard is open. */
+      overflow: hidden;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.5;
+      background: #0b1220; /* fallback color if the photo cannot load */
+    }
+
+    :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+
+    /* ------------------------------------------------------------------
+       Full-screen background photo layer (decorative, hidden from AT).
+       The ::before is a FIXED layer carrying the photo with a real blur:
+       filter: blur(...) + brightness adjustment. Negative offsets bleed the
+       image past the viewport edges so the blur never shows gaps. The ::after
+       adds a soft vignette for text contrast. Browsers without filter support
+       simply show the photo unblurred — still usable.
+       ------------------------------------------------------------------ */
+    .bg-layer { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .bg-layer::before {
+      content: "";
+      position: fixed;
+      top: -40px; right: -40px; bottom: -40px; left: -40px;
+      background-image: var(--bg-photo);
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      filter: blur(14px) brightness(0.72) saturate(1.1);
+      transform: translateZ(0); /* promote to its own GPU layer on mobile */
+      z-index: 0;
+    }
+    .bg-layer::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(120% 90% at 50% 40%, rgba(2, 6, 23, 0.12) 0%, rgba(2, 6, 23, 0.6) 100%);
+      z-index: 1;
+    }
+
+    /* ------------------------------------------------------------------
+       Logo (top-left), simplified from the original SVG wordmark styling:
+       - the SVG was 93 x 22 viewBox with fill="currentColor" (white on
+         this dark page);
+       - logo.png is displayed at the same 93px wordmark width with
+         height: auto, so any export resolution (1x/2x/3x) stays crisp;
+       - fixed to the viewport corner with safe-area padding for notched
+         devices, above the photo and the card.
+       ------------------------------------------------------------------ */
+    .site-logo {
+      position: fixed;
+      top: 20px;
+      top: calc(20px + env(safe-area-inset-top, 0px));
+      left: 0px;
+      left: calc(40px + env(safe-area-inset-left, 0px));
+      z-index: 3;                       /* above bg-layer (0) and stage (2) */
+      width: 150px;                      /* matches the 93x22 wordmark */
+      height: auto;
+      filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
+    }
+    /* Keep the logo from covering the card in short/landscape viewports. */
+    @media (max-height: 500px) {
+      .site-logo { width: 72px; }
+    }
+
+    /* ------------------------------------------------------------------
+       Stage: fixed, full-viewport flex wrapper that centers the card.
+       100vh fallback first, then 100dvh so mobile browser toolbars are
+       respected. JS also syncs it with window.visualViewport when the
+       on-screen keyboard opens (see script below).
+       ------------------------------------------------------------------ */
+    .stage {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      height: 100vh;
+      height: 100dvh;
+      z-index: 2;
+      display: flex;
+    }
+
+    /* ------------------------------------------------------------------
+       Permanent login card.
+       - width: min(420px, calc(100% - 32px)) keeps a 16px gutter per side
+         on narrow phones and caps the card at 420px on larger screens.
+       - margin: auto centers it in both axes and gracefully top-aligns it
+         when the visible viewport becomes shorter than the card (keyboard
+         open), keeping all fields reachable.
+       - The card scrolls internally if the keyboard shrinks the viewport.
+       - Glass effect only where backdrop-filter is supported; otherwise the
+         opaque fallback background keeps the text readable.
+       ------------------------------------------------------------------ */
+    .login-card {
+      width: calc(100% - 32px);   /* fallback for browsers without min() */
+      max-width: 420px;
+      width: min(420px, calc(100% - 32px));
+      margin: auto;
+      max-height: calc(100% - 32px);
+      max-height: calc(100% - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      padding: 26px 24px 24px;
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      border-radius: 18px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+      color: #fff;
+      /* Readable fallback for browsers WITHOUT backdrop-filter support. */
+      background: rgba(13, 20, 38, 0.88);
+    }
+    /* Transparent glass only when the browser can blur what is behind the
+       card (the blurred photo on this page, never the email inbox). */
+    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      .login-card {
+        background: rgba(255, 255, 255, 0.14);
+        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(12px);
+      }
+    }
+
+    /* Keep text readable over the translucent card (targeted, so inputs
+       do not inherit the text shadow). */
+    .login-card h1,
+    .login-card label,
+    .login-status { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
+
+    .login-card h1 { margin: 0 0 20px; font-size: 1.45rem; line-height: 1.25; }
+
+    /* ---------- Form ---------- */
+    .field { margin: 0 0 16px; }
+    .field label { display: block; margin-bottom: 8px; font-weight: 600; font-size: 0.95rem; }
+    .field input {
+      width: 100%;
+      min-height: 48px;             /* comfortable touch target */
+      padding: 12px 14px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #f8fafc;
+      font: inherit;
+      font-size: 1rem;              /* >=16px prevents iOS auto-zoom on focus */
+    }
+    .field input::placeholder { color: rgba(248, 250, 252, 0.55); }
+    .field input:focus { outline: 2px solid #7dd3fc; outline-offset: 1px; border-color: transparent; }
+    /* Keep password-manager autofill dark instead of the default yellow/white. */
+    input:-webkit-autofill {
+      -webkit-box-shadow: 0 0 0 1000px #1e293b inset;
+      -webkit-text-fill-color: #f8fafc;
+      caret-color: #f8fafc;
+    }
+
+    .login-status {
+      min-height: 1.5em;
+      margin: 2px 0 14px;
+      font-size: 0.88rem;
+      color: #bae6fd;
+    }
+
+    .btn-submit {
+      width: 100%;
+      min-height: 48px;             /* comfortable touch target */
+      padding: 12px 22px;
+      border: none;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.92);
+      color: #0f172a;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      touch-action: manipulation;   /* removes double-tap zoom delay */
+    }
+    .btn-submit:hover { background: #ffffff; }
+    .btn-submit:active { background: #e2e8f0; }
+  </style>
+</head>
+
+<body>
+  <!-- Decorative blurred photo layer. Empty div; the photo lives on its
+       fixed ::before, blurred with filter: blur() + brightness. -->
+  <div class="bg-layer" aria-hidden="true"></div>
+
+  <!-- Top-left brand logo (simplified wordmark styling: 93px wide, white,
+       fixed to the viewport corner). Place logo.png next to this file.
+       Set the alt text to your brand name. -->
+  <img class="site-logo" src="logo.png" alt="Logo" width="93">
+
+  <!--
+    The login box is NOT a hidden modal that opens/closes: it is the page
+    itself, always rendered visible in the HTML. Therefore:
+      * it appears instantly on load (no waiting for a button click),
+      * it stays visible with JavaScript disabled,
+      * there is no open/close state and nothing that can dismiss it.
+  -->
+  <main class="stage" id="stage">
+    <section class="login-card" aria-labelledby="login-title">
+      <h1 id="login-title">Sign in</h1>
+
+      <!--
+        EMAIL LINK
+        The campaign email contains a normal HTTPS hyperlink only:
+          https://example.com/northstar#show-login
+        The #show-login hash is a non-sensitive trigger. This page
+        deliberately ignores it for rendering: the login box is permanent
+        page content, so the box still appears even if an email client
+        strips or rewrites the fragment. Nothing sensitive is ever placed
+        in the URL, query string or hash.
+
+        SECURITY / BACKEND ASSUMPTIONS
+        - action="/login" is a placeholder. In production it resolves to
+          https://<this-origin>/login — replace it with your real endpoint.
+        - method="post" sends the credentials in the request body over HTTPS.
+          The username, password, tokens and secrets must NEVER go in the
+          URL, query string or hash.
+        - The browser performs a native HTTPS POST even with JavaScript
+          disabled (the demo guard in the script only intercepts the
+          placeholder action to avoid a broken navigation in this template).
+        - The backend must: validate a CSRF token (e.g. add
+          <input type="hidden" name="csrf_token" value="SERVER_RENDERED_TOKEN">
+          if your backend uses synchronous tokens), rate-limit login
+          attempts, hash stored passwords (bcrypt/argon2), set
+          Secure/HttpOnly/SameSite session cookies, and never log
+          credentials. This page never logs credentials to the console or
+          to analytics.
+      -->
+      <form id="login-form" method="post" action="/login">
+        <div class="field">
+          <label for="username">Email or username</label>
+          <!-- type="text" accepts an email address or a username;
+               inputmode="email" plus autocapitalize/autocorrect hints give
+               mobile keyboards and password managers the right behavior.
+               autofocus provides focus without JS; the script also focuses
+               it on load for browsers that ignore the attribute. -->
+          <input id="username" name="username" type="text" inputmode="email"
+                 autocomplete="username" autocapitalize="none" autocorrect="off"
+                 spellcheck="false" placeholder="you@example.com" required autofocus>
+        </div>
+
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password"
+                 autocomplete="current-password" placeholder="Your password" required>
+        </div>
+
+        <!-- Live region: announces native validation / demo messages to
+             screen readers. Never populated with credential values. -->
+        <p id="login-status" class="login-status" role="status"></p>
+
+        <!-- The ONLY actions in the box: username field, password field,
+             and this submit button. No Cancel, Close, X or dismiss control
+             exists anywhere on the page. -->
+        <button type="submit" class="btn-submit">Continue</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var form = document.getElementById("login-form");
+      var usernameField = document.getElementById("username");
+      var statusLine = document.getElementById("login-status");
+      var stage = document.getElementById("stage");
+
+      /* ------------------------------------------------------------------
+         Accessibility: focus the username field on load.
+         (The autofocus attribute covers browsers with JS disabled.) Mobile
+         browsers intentionally do not pop the keyboard for programmatic
+         focus at page load, but the field is focused so keyboard navigation
+         starts in the right place.
+
+         Since there is intentionally no close button and the box cannot be
+         dismissed, users leave the page via the browser Back button, by
+         closing the tab, or by navigating away.
+         ------------------------------------------------------------------ */
+      try { usernameField.focus({ preventScroll: true }); }
+      catch (err) { usernameField.focus(); }
+
+      /* ------------------------------------------------------------------
+         Mobile compatibility: when the on-screen keyboard opens, the
+         *visual* viewport shrinks without always resizing the layout
+         viewport. The fixed stage tracks window.visualViewport so the card
+         stays centered inside the actually-visible area; the card then
+         scrolls internally (max-height + overflow-y: auto) so both fields
+         and the button remain reachable. On browsers without
+         window.visualViewport the CSS 100dvh / interactive-widget viewport
+         handling takes over.
+         ------------------------------------------------------------------ */
+      function syncVisualViewport() {
+        if (!window.visualViewport) return;
+        var vv = window.visualViewport;
+        stage.style.top = vv.offsetTop + "px";
+        stage.style.height = vv.height + "px";
+      }
+
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", syncVisualViewport);
+        window.visualViewport.addEventListener("scroll", syncVisualViewport);
+        syncVisualViewport();
+      }
+
+      /* ------------------------------------------------------------------
+         Form submission.
+         The <form> has method="post" and an HTTPS-resolved action, so the
+         browser performs a native HTTPS POST and credentials never appear
+         in the URL. The listener below is only a DEMO GUARD: it intercepts
+         the placeholder action="/login" so the template does not navigate
+         to a non-existent endpoint. Replace the action with your real
+         endpoint and DELETE this guard for production, or handle the submit
+         yourself with fetch():
+
+           fetch(form.action, {
+             method: "POST",
+             credentials: "include",        // send session cookies
+             body: new FormData(form)
+           }).then(...)
+           // Also send the CSRF token your backend issues.
+
+         Credential values are NEVER written to the console, to this status
+         line, or to any analytics call.
+         ------------------------------------------------------------------ */
+      form.addEventListener("submit", function (event) {
+        if (form.getAttribute("action") === "/login") {
+          event.preventDefault();
+          statusLine.textContent =
+            "Demo build: this form would submit over HTTPS POST to /login. " +
+            "Replace the form action with your real endpoint and remove this demo guard.";
+          return;
+        }
+        /* Production: allow the native HTTPS POST to the real endpoint. */
+      });
+
+      /* ------------------------------------------------------------------
+         Intentionally ABSENT from this page (per corrected requirements):
+         - no close/cancel/X button in the markup,
+         - no Escape-key handler,
+         - no click-outside-to-close handler,
+         - no hashchange open/close logic,
+         - no hidden attribute or open/close state on the card.
+         The login box is permanent while the user is on this page.
+         ------------------------------------------------------------------ */
+    })();
+  </script>
+</body>
+</html>
