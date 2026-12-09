@@ -1,0 +1,7 @@
+{
+  "name": "ls",
+  "arguments": {
+    "dirPath": ".",
+    "recursive": true
+  }
+}

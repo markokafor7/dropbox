@@ -1,0 +1,7 @@
+{
+  "name": "run_terminal_command",
+  "arguments": {
+    "command": "ls -la",
+    "waitForCompletion": true
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "websearch-deepseek",
+  "arguments": {
+    "query": "latest VS Code release notes",
+    "explanation": "To find the latest version number and its highlights"
+  }
+}
